@@ -171,6 +171,13 @@ ls -la /dev/cu.*
 - SSID 和密码是否正确
 - WiFi 2.4GHz 是否可用 (ESP32-C6 仅支持 2.4GHz)
 
+### 4. If port 9090 is in use:
+```bash
+lsof -ti :9090 | xargs kill -9
+# or
+fuser -k 9090/tcp
+```
+
 ## 项目结构
 
 ```

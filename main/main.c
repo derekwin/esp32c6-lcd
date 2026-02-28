@@ -272,30 +272,51 @@ static void http_task(void *pvParameters)
 {
     const char *message = (const char *)pvParameters;
     
+    ESP_LOGI(TAG, "HTTP task started, message: %s", message);
+    
     char url[128];
     snprintf(url, sizeof(url), "http://%s:%d/api/chat", SERVER_HOST, SERVER_PORT);
+    ESP_LOGI(TAG, "HTTP URL: %s", url);
     
     char post_data[256];
     snprintf(post_data, sizeof(post_data), "{\"message\":\"%s\",\"session_id\":\"sess_00\"}", message);
     
     esp_http_client_config_t config = {
         .url = url,
-        .timeout_ms = 5000,
+        .timeout_ms = 15000,
     };
     
     esp_http_client_handle_t client = esp_http_client_init(&config);
+    if (!client) {
+        ESP_LOGE(TAG, "HTTP client init failed");
+        if (lvgl_port_lock(0)) {
+            add_message("HTTP init failed!", MSG_AI);
+            task_in_progress = false;
+            lvgl_port_unlock();
+        }
+        vTaskDelete(NULL);
+        return;
+    }
+    
     esp_http_client_set_method(client, HTTP_METHOD_POST);
     esp_http_client_set_header(client, "Content-Type", "application/json");
     esp_http_client_set_post_field(client, post_data, strlen(post_data));
     
+    ESP_LOGI(TAG, "Performing HTTP request...");
     esp_err_t err = esp_http_client_perform(client);
     
     if (err == ESP_OK) {
         int status = esp_http_client_get_status_code(client);
-        ESP_LOGI(TAG, "HTTP POST Status: %d", status);
+        int content_length = esp_http_client_get_content_length(client);
+        ESP_LOGI(TAG, "HTTP POST Status: %d, Content-Length: %d", status, content_length);
         
         if (status == 200) {
-            // 模拟任务进度
+            char buffer[512] = {0};
+            int read_len = esp_http_client_read_response(client, buffer, sizeof(buffer) - 1);
+            if (read_len > 0) {
+                ESP_LOGI(TAG, "HTTP Response: %s", buffer);
+            }
+            
             for (int i = 0; i < 6; i++) {
                 if (lvgl_port_lock(0)) {
                     show_task_progress((i + 1) * 16, TASK_MESSAGES[i]);
@@ -312,11 +333,21 @@ static void http_task(void *pvParameters)
             }
         } else {
             ESP_LOGE(TAG, "HTTP POST failed: %d", status);
-            task_in_progress = false;
+            if (lvgl_port_lock(0)) {
+                add_message("Server error!", MSG_AI);
+                task_in_progress = false;
+                lvgl_port_unlock();
+            }
         }
     } else {
         ESP_LOGE(TAG, "HTTP POST failed: %s", esp_err_to_name(err));
-        task_in_progress = false;
+        if (lvgl_port_lock(0)) {
+            char err_msg[64];
+            snprintf(err_msg, sizeof(err_msg), "HTTP error: %d", err);
+            add_message(err_msg, MSG_AI);
+            task_in_progress = false;
+            lvgl_port_unlock();
+        }
     }
     
     esp_http_client_cleanup(client);
